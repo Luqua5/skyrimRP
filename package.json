@@ -1,0 +1,16 @@
+{
+  "name": "mon-gamemode",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Gamemode skymp de mon serveur RP",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node18 --format=cjs --outfile=dist/gamemode.js",
+    "watch": "npm run build -- --watch",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}
