@@ -48,6 +48,11 @@ const lire = () => {
   return { profils: f.profils ?? [], ips: f.ips ?? [] };
 };
 
+/** Ce profil est-il banni ? (utilisé aussi par modules/discord, avant même la connexion au jeu) */
+export function profilBanni(profileId: number): boolean {
+  return lire().profils.some((b) => b.profileId === profileId);
+}
+
 /** Refuse la connexion : prévient le client (qui se déconnecte de lui-même), puis l'expulse au cas où. */
 function refuser(userId: number, motif: string): void {
   const guid = mp.getUserGuid(userId);

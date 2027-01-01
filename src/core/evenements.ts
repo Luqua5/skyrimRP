@@ -16,6 +16,7 @@
  *   quand même appelées, pour que chaque module soit au courant.
  */
 
+import { estBloque } from "./acces";
 import { journal } from "./journal";
 
 /** Les événements intégrés de skymp (voir types/mp.d.ts). */
@@ -81,14 +82,18 @@ export function ecouter<N extends NomEvenement>(nom: N, fonction: Ecouteur<N>): 
  * @param gestionnaire Fonction exécutée SUR LE SERVEUR quand l'événement arrive.
  *   Le client n'est pas fiable : traite l'événement comme une demande, et
  *   vérifie tout côté serveur.
+ * @param options `libre: true` : accepté même d'un joueur pas encore vérifié (core/acces.ts).
  */
 export function evenementClient(
   nom: `_${string}`,
   codeClient: string,
-  gestionnaire: (acteurId: FormId, ...args: any[]) => void
+  gestionnaire: (acteurId: FormId, ...args: any[]) => void,
+  options: { libre?: boolean } = {}
 ): void {
   mp.makeEventSource(nom, codeClient);
   mp[nom] = (acteurId: FormId, ...args: any[]) => {
+    // Joueur pas encore vérifié (core/acces.ts) : on ignore ce que son jeu envoie.
+    if (!options.libre && estBloque(acteurId)) return;
     try {
       gestionnaire(acteurId, ...args);
     } catch (e) {

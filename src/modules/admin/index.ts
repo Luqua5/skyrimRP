@@ -6,6 +6,8 @@
  *        { "admins": [ { "nom": "Luqua", "profileId": 3, "motDePasse": "..." } ] }
  *      Le fichier est relu à chaque /admin : pas besoin de redémarrer.
  *   2. En jeu : /admin <motDePasse>. À refaire à chaque connexion.
+ *   Avec la connexion Discord (modules/discord), ceux qui ont le rôle Admin
+ *   sur le Discord tapent juste /admin, sans mot de passe.
  *   Il faut le bon profileId ET le bon mot de passe : en offlineMode,
  *   n'importe qui peut prendre ton profileId, mais pas ton mot de passe.
  *
@@ -27,7 +29,7 @@ import { ajouterObjet, infoObjet } from "../../core/inventaire";
 import { journal } from "../../core/journal";
 import { estAuSol, nomDe, positionDe, profilDe, teleporter, userDe } from "../../core/joueurs";
 import { envoyerA, envoyerATous, erreur, informer } from "../../core/messagerie";
-import { definirAdmin, estAdmin } from "../../core/permissions";
+import { aLeRoleAdmin, definirAdmin, estAdmin } from "../../core/permissions";
 import { plusTard } from "../../core/serveur";
 import { lireJson } from "../../core/stockage";
 import { nettoyer } from "../chat";
@@ -110,7 +112,7 @@ export function init(): void {
 
   commande({
     nom: "admin",
-    usage: "/admin motDePasse",
+    usage: "/admin [motDePasse]",
     aide: "Active tes droits d'admin.",
     sensible: true,
     executer: (acteur, args) => {
@@ -121,6 +123,13 @@ export function init(): void {
       }
       recents.push(maintenant);
       essais.set(acteur, recents);
+
+      // Rôle Admin sur le Discord du serveur (vérifié à la connexion) : pas de mot de passe.
+      if (!args[0] && aLeRoleAdmin(acteur)) {
+        changerDroits(acteur, true);
+        journal("admin", `${nomDe(acteur)} (profil ${profilDe(acteur)}) passe admin (rôle Discord)`);
+        return informer(acteur, "Droits d'admin activés jusqu'à ta déconnexion. /aide montre les commandes admin.");
+      }
 
       const fichier = lireJson<FichierAdmins>("admins.json", ADMINS_PAR_DEFAUT);
       const profil = profilDe(acteur);

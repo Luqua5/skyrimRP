@@ -21,3 +21,19 @@ export function definirAdmin(acteur: FormId, admin: boolean): void {
   if (admin) admins.add(acteur);
   else admins.delete(acteur);
 }
+
+/**
+ * Joueurs qui ont le rôle Admin sur le Discord du serveur (vérifié par
+ * modules/discord à la connexion) : /admin marche sans mot de passe.
+ * Ils ne sont PAS admins d'office : ils activent leurs droits quand ils veulent.
+ */
+const adminsDiscord = conserve("adminsDiscord", () => new Set<FormId>());
+
+export function aLeRoleAdmin(acteur: FormId): boolean {
+  return adminsDiscord.has(acteur);
+}
+
+export function definirRoleAdmin(acteur: FormId, oui: boolean): void {
+  if (oui) adminsDiscord.add(acteur);
+  else adminsDiscord.delete(acteur);
+}

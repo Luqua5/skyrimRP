@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Le launcher SkyrimRP : connexion Discord, puis lancement du jeu.
+    .NET Framework 4.8 : déjà installé sur tous les Windows 10 et 11, rien à
+    installer pour les joueurs, et un seul petit .exe.
+
+    Compiler : dotnet build -c Release
+    Le .exe sort dans bin/Release/net48/SkyrimRP-Launcher.exe
+  -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>SkyrimRP-Launcher</AssemblyName>
+    <RootNamespace>SkyrimRP.Launcher</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>SkyrimRP Launcher</Product>
+    <Company>SkyrimRP</Company>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Web" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+</Project>

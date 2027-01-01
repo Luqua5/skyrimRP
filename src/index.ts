@@ -19,6 +19,7 @@ import * as artisanat from "./modules/artisanat";
 import * as blacklist from "./modules/blacklist";
 import * as chat from "./modules/chat";
 import * as contrats from "./modules/contrats";
+import * as discord from "./modules/discord";
 import * as echange from "./modules/echange";
 import * as factions from "./modules/factions";
 import * as metiers from "./modules/metiers";
@@ -34,10 +35,12 @@ messagerie.init();
 interactions.init();
 
 // Les modules. La blacklist en premier : un banni est refusé avant que les
-// autres modules ne s'occupent de lui.
+// autres modules ne s'occupent de lui. Puis la connexion Discord (si elle est
+// activée) : un joueur pas encore vérifié est ignoré.
 // L'ordre compte aussi pour les touches d'interaction : les actions de
 // `mort` (relever, achever) passent avant celle d'`echange`.
 blacklist.init();
+discord.init();
 admin.init();
 chat.init();
 roll.init();
