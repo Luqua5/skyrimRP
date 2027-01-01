@@ -1,68 +1,64 @@
 /**
  * modules/roll — Lancer de dé.
  *
- * Le joueur appuie sur une touche (F7 par défaut), le SERVEUR tire le dé, puis
- * le résultat s'affiche en notification chez le joueur.
+ * /roll        lance un dé à config.roll.faces faces (6 par défaut)
+ * /roll 20     lance un dé à 20 faces (jusqu'à config.roll.facesMax)
+ * F7           raccourci pour /roll (config.roll.touche)
  *
- * Le tirage se fait côté serveur : le client demande, il ne décide pas.
+ * Le tirage se fait côté SERVEUR : le client demande, il ne décide pas.
+ * Le résultat s'affiche dans le chat du lanceur et des joueurs proches
+ * (config.roll.distanceMax), et dans le journal du serveur.
  */
 
 import { config } from "../../config";
+import { commande } from "../../core/commandes";
 import { evenementClient } from "../../core/evenements";
 import { journal } from "../../core/journal";
+import { nomDe, profilDe } from "../../core/joueurs";
+import { envoyerAutour, erreur } from "../../core/messagerie";
 
-/** Ce qu'on enregistre sur le joueur à chaque lancer. */
-interface Jet {
-  resultat: number;
-  /** Moment du lancer. Sert au client à repérer un NOUVEAU lancer. */
-  date: number;
-  name: string;
+/** acteur → heure de son dernier lancer (anti-spam : un client peut envoyer l'événement en boucle). */
+const derniersLancers = new Map<FormId, number>();
+
+/** Tire le dé et annonce le résultat autour du lanceur. */
+function lancer(acteur: FormId, faces: number): void {
+  const maintenant = Date.now();
+  if (maintenant - (derniersLancers.get(acteur) ?? 0) < 2000) {
+    return erreur(acteur, "Attends un peu avant de relancer.");
+  }
+  derniersLancers.set(acteur, maintenant);
+
+  const resultat = Math.floor(Math.random() * faces) + 1;
+  const txt = `🎲 ${nomDe(acteur)} lance un dé à ${faces} faces : ${resultat}`;
+  const temoins = envoyerAutour(acteur, config.roll.distanceMax, { t: "roll", txt });
+  journal("roll", `${txt}  (profil ${profilDe(acteur)}, vu par ${temoins.length - 1} autre(s))`);
 }
 
 export function init(): void {
-  // 1. La propriété "roll_dernierJet", stockée sur chaque joueur.
-  //    Quand le serveur la modifie, `updateOwner` s'exécute chez le joueur.
-  mp.makeProperty("roll_dernierJet", {
-    isVisibleByOwner: true,
-    isVisibleByNeighbors: true,
-    // Code exécuté CHEZ LE JOUEUR (texte). N'affiche la notification que pour
-    // un nouveau lancer, pas à la connexion ni à chaque mise à jour.
-    updateOwner: `
-      if (!ctx.value) {
-        ctx.state.dateRoll = null;
-        return;
+  commande({
+    nom: "roll",
+    alias: ["des", "dé"],
+    usage: "/roll [faces]",
+    aide: `Lance un dé (${config.roll.faces} faces par défaut). Raccourci : F7.`,
+    executer: (acteur, args) => {
+      const faces = args[0] === undefined ? config.roll.faces : Number(args[0]);
+      if (!Number.isInteger(faces) || faces < 2 || faces > config.roll.facesMax) {
+        return erreur(acteur, `Le nombre de faces doit être un entier entre 2 et ${config.roll.facesMax}.`);
       }
-      if (ctx.state.dateRoll !== ctx.value.date && ctx.state.dateRoll !== undefined) {
-        ctx.sp.Debug.notification("Le résultat est : " + ctx.value.resultat);
-      }
-      ctx.state.dateRoll = ctx.value.date;
-    `,
-    updateNeighbor: `
-      if (!ctx.value) {
-        ctx.state.dateRoll = null;
-        return;
-      }
-      const nouveauJet = ctx.state.dateRoll !== ctx.value.date && ctx.state.dateRoll !== undefined;
-      // ctx.refr peut être undefined si le personnage n'est pas encore chargé.
-      // La distance n'est calculée qu'au moment d'un nouveau jet, pas à chaque frame.
-      if (nouveauJet && ctx.refr) {
-        const distance = ctx.sp.Game.getPlayer().getDistance(ctx.refr);
-        if (distance < 70) {
-          ctx.sp.Debug.notification("Le résultat de " + ctx.value.name + " est : " + ctx.value.resultat);
-        }
-      }
-      ctx.state.dateRoll = ctx.value.date;
-    `,
+      lancer(acteur, faces);
+    },
   });
 
-  // 2. L'événement envoyé par le joueur quand il appuie sur la touche.
+  // Le raccourci clavier : le code client surveille la touche et prévient le serveur.
   evenementClient(
     "_roll_demande",
     // Code exécuté CHEZ LE JOUEUR (texte). ${...} insère la valeur de config
     // dans le texte avant de l'envoyer.
     `
       ctx.sp.on("update", () => {
-        const appuye = ctx.sp.Input.isKeyPressed(${config.roll.touche});
+        if (ctx._expired) return; // remplacé par une version plus récente du gamemode
+        // Pas de dé quand on écrit dans le chat (l'interface a le clavier).
+        const appuye = ctx.sp.Input.isKeyPressed(${config.roll.touche}) && !ctx.sp.browser.isFocused();
         if (appuye && !ctx.state.rollToucheAppuyee) {
           ctx.sendEvent();
         }
@@ -70,13 +66,6 @@ export function init(): void {
       });
     `,
     // Exécuté SUR LE SERVEUR.
-    (acteurId) => {
-      const resultat = Math.floor(Math.random() * config.roll.faces) + 1;
-      const name  = acteurId.toString(16);
-      journal("roll", `${name} lance un dé : ${resultat}`);
-
-      const jet: Jet = { resultat, date: Date.now(), name};
-      mp.set(acteurId, "roll_dernierJet", jet);
-    }
+    (acteur) => lancer(acteur, config.roll.faces)
   );
 }

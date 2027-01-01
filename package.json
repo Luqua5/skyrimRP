@@ -4,7 +4,7 @@
   "private": true,
   "description": "Gamemode skymp de mon serveur RP",
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node18 --format=cjs --outfile=dist/gamemode.js",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node18 --format=cjs --loader:.html=text --outfile=dist/gamemode.js",
     "watch": "npm run build -- --watch",
     "check": "tsc --noEmit"
   },

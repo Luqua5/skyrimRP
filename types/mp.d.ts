@@ -50,7 +50,12 @@ interface LocationalData {
 /** Valeur qui peut passer vers Papyrus. Papyrus n'a pas de types riches. */
 type PapyrusValue = string | number | boolean | null | PapyrusObject | PapyrusValue[];
 
-/** Référence à un objet Papyrus : `{ type: "form", desc: "..." }`. */
+/**
+ * Référence à un objet Papyrus.
+ *   `{ type: "form", desc }` : un objet placé dans le monde (acteur, coffre...).
+ *   `{ type: "espm", desc }` : un objet de base des esp (épée, potion...).
+ *   [TEST] misc/tests/test_onPapyrusEvent_OnItemAdded.js
+ */
 interface PapyrusObject {
   type: string;
   desc: FormDesc;
@@ -154,6 +159,20 @@ interface Mp {
    * Propriétés intégrées courantes : `pos`, `locationalData`, `baseDesc`,
    * `neighbors`, `type`, `inventory`, `isDead`, plus celles créées avec
    * `makeProperty`.
+   *
+   * [CODE] Liste complète dans skymp5-server/cpp/addon/property_bindings/
+   * PropertyBindingFactory.cpp. Les plus utiles, vérifiées :
+   *   `locationalData` { pos, rot, cellOrWorldDesc } — `set` TÉLÉPORTE l'acteur.
+   *   `spawnPoint`     même format — où l'acteur réapparaît après sa mort.
+   *   `spawnDelay`     secondes avant la réapparition automatique (25 par défaut).
+   *   `isDead`         `set(true)` tue, `set(false)` relève sur place.
+   *   `percentages`    { health, magicka, stamina } entre 0 et 1 — `set` soigne.
+   *   `profileId`      le profileId du joueur (-1 pour un PNJ).
+   *   `onlinePlayers`  (avec formId 0) les acteurs des joueurs connectés.
+   *   `consoleCommandsAllowed` autorise les commandes console gérées par le
+   *                    serveur (additem, placeatme...). Sauvegardé avec l'acteur.
+   *   Les propriétés qui commencent par `private.` n'ont pas besoin de
+   *   `makeProperty` : sauvegardées, jamais envoyées aux clients.
    *
    * ⚠️ Le format exact de `inventory` n'a pas été vérifié par skymp-heavy-rp
    * (supposé `{ entries: [{ baseId, count }] }`). Affiche-le dans la console
@@ -443,14 +462,30 @@ interface Mp {
   /**
    * [CODE] (skymp5-server/ts/systems/login.ts) Appelé avant d'accepter une
    * connexion, avec le profileId du joueur. Renvoyer `false` refuse la
-   * connexion (le client reçoit "banni"). C'est le bon endroit pour une
-   * whitelist ou des bannissements.
+   * connexion (le client reçoit "banni").
    *
-   * ⚠️ En `offlineMode: true`, c'est le client qui annonce son profileId :
-   * n'importe qui peut se faire passer pour un autre. Une whitelist par
-   * profileId n'est fiable qu'avec un serveur master (offlineMode: false).
+   * ⚠️ JAMAIS appelé en `offlineMode: true` : login.ts ne l'appelle que pour
+   * les connexions passant par le serveur master. En offlineMode, utilise
+   * `mp.on("customPacket", ...)` (voir core/connexions.ts).
    */
   onLoginAttempt: (profileId: number) => boolean;
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Événements réseau bruts — [CODE] skymp5-server/cpp/addon/ScampServer.cpp
+  // `mp.on` est un vrai EventEmitter Node : plusieurs écouteurs possibles,
+  // appelés dans l'ordre d'inscription. Ceux de skymp (connexion, spawn)
+  // sont inscrits AVANT le gamemode, donc passent en premier.
+  // ⚠️ Un écouteur ajouté avec `mp.on` n'est jamais retiré, même quand le
+  // gamemode est rechargé : passe par `surServeur` (core/serveur.ts).
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /** Un client vient de se connecter (pas encore de personnage ni de profileId). */
+  on(event: 'connect' | 'disconnect', handler: (userId: number) => void): void;
+  /**
+   * Un client a envoyé un paquet personnalisé (texte JSON). C'est par là que
+   * passe la connexion : `{"customPacketType":"loginWithSkympIo","gameData":{"profileId":3}}`.
+   */
+  on(event: 'customPacket', handler: (userId: number, contentJson: string) => void): void;
 
   /**
    * Gestionnaires des événements créés avec `makeEventSource`

@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<!--
+  interface/index.html — L'interface RP affichée par-dessus le jeu.
+
+  Ce fichier est intégré à gamemode.js au moment du build, puis écrit par le
+  gamemode dans data/ui-rp/index.html. Chaque joueur le charge depuis le
+  serveur (port 3000). Voir core/messagerie.ts.
+
+  DIALOGUE AVEC LE JEU
+    Jeu → page : le code client appelle window.rp.recevoir([...messages])
+                 window.rp.interaction(encadré ou null) et window.rp.objectif(texte).
+    Page → jeu : window.skyrimPlatform.sendMessage("rp", { type: ..., ... }).
+    Événements envoyés par skymp quand le joueur appuie sur Entrée / Échap :
+      "skymp5-client:browserFocused" et "skymp5-client:browserUnfocused".
+
+  SÉCURITÉ
+    Les textes viennent des joueurs : on les affiche TOUJOURS avec
+    textContent, jamais innerHTML. Sinon un joueur pourrait écrire du code
+    qui s'exécuterait dans l'interface des autres.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>SkyrimRP</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 16px;
+    color: #fff;
+    user-select: none;
+  }
+
+  /* ── Chat ─────────────────────────────────────────────────────────── */
+  #chat {
+    position: absolute;
+    left: 24px;
+    bottom: 90px;
+    width: 640px;
+    display: flex;
+    flex-direction: column;
+    pointer-events: none;
+  }
+  #messages {
+    max-height: 320px;
+    overflow-y: hidden;
+    padding: 6px 8px;
+    border-radius: 6px;
+    transition: background 0.2s;
+  }
+  .ligne {
+    margin: 2px 0;
+    line-height: 1.3;
+    text-shadow: 0 0 3px #000, 1px 1px 2px #000;
+    word-wrap: break-word;
+    white-space: pre-line; /* les \n du serveur deviennent des retours à la ligne */
+    transition: opacity 1s;
+  }
+  .ligne.efface { opacity: 0; }
+  body.focus #messages {
+    background: rgba(0, 0, 0, 0.45);
+    overflow-y: auto;
+    pointer-events: auto;
+    user-select: text;
+  }
+  body.focus .ligne.efface { opacity: 1; }
+
+  #saisie {
+    display: none;
+    margin-top: 6px;
+    padding: 6px 10px;
+    font: inherit;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 6px;
+    outline: none;
+    pointer-events: auto;
+  }
+  body.focus #saisie { display: block; }
+
+  /* Couleurs par sorte de message (le "t" envoyé par le serveur). */
+  .parler    { color: #ffffff; }
+  .chuchoter { color: #c8c8c8; font-style: italic; }
+  .crier     { color: #ffffff; font-weight: bold; }
+  .me        { color: #c2a2da; }
+  .do        { color: #9fc5e8; }
+  .hrp       { color: #9e9e9e; }
+  .ooc       { color: #b0bec5; }
+  .mp        { color: #ffe082; }
+  .roll      { color: #a5d6a7; }
+  .systeme   { color: #81d4fa; }
+  .erreur    { color: #ef9a9a; }
+  .admin     { color: #ffb74d; }
+  .annonce   { color: #ffb74d; font-weight: bold; }
+  .mort      { color: #e57373; }
+  .echange-fin { color: #a5d6a7; }
+
+  /* ── Fenêtre d'échange ───────────────────────────────────────────── */
+  #echange {
+    display: none;
+    position: absolute;
+    left: 50%;
+    top: 40%; /* un peu au-dessus du centre, pour ne pas cacher le chat */
+    transform: translate(-50%, -50%);
+    width: 900px;
+    max-height: 80%;
+    padding: 16px 20px;
+    background: rgba(20, 16, 12, 0.92);
+    border: 1px solid #8a7652;
+    border-radius: 8px;
+    pointer-events: auto;
+    flex-direction: column;
+  }
+  #echange.ouvert { display: flex; }
+  #echange h2 { margin: 0 0 10px; font-size: 20px; color: #e8d5a9; font-weight: normal; }
+  #echange .colonnes { display: flex; gap: 16px; min-height: 0; flex: 1; }
+  #echange .colonne {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: rgba(0, 0, 0, 0.3);
+    border-radius: 6px;
+    padding: 8px;
+  }
+  #echange .colonne h3 { margin: 0 0 6px; font-size: 15px; color: #c9b88f; font-weight: normal; }
+  #echange .liste { overflow-y: auto; max-height: 380px; }
+  #echange .objet { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-size: 14px; }
+  #echange .objet .nom { flex: 1; }
+  #echange .objet .qte { color: #aaa; }
+  #echange input[type=number] {
+    width: 56px;
+    font: inherit;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid #555;
+    border-radius: 4px;
+    padding: 1px 4px;
+  }
+  #echange input.filtre {
+    margin-bottom: 6px;
+    font: inherit;
+    font-size: 14px;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid #555;
+    border-radius: 4px;
+    padding: 3px 6px;
+  }
+  #echange .vide { color: #888; font-style: italic; font-size: 14px; }
+  #echange .statut { margin: 10px 0; font-size: 15px; }
+  #echange .boutons { display: flex; gap: 10px; justify-content: flex-end; }
+  #echange button {
+    font: inherit;
+    font-size: 15px;
+    padding: 6px 14px;
+    color: #fff;
+    background: #4a3f2c;
+    border: 1px solid #8a7652;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  #echange button:hover { background: #5e5039; }
+  #echange button.principal { background: #2e5a2e; border-color: #4f8f4f; }
+  #echange button.principal:hover { background: #3a703a; }
+  #echange button:disabled { opacity: 0.45; cursor: default; }
+  #echange .aide { font-size: 13px; color: #999; margin-top: 8px; }
+
+  /* ── Encadré d'interaction (sous le viseur) ──────────────────────── */
+  #interaction {
+    display: none;
+    position: absolute;
+    left: 50%;
+    top: 56%;
+    transform: translateX(-50%);
+    min-width: 200px;
+    max-width: 440px;
+    padding: 8px 14px 10px;
+    background: rgba(0, 0, 0, 0.55);
+    border: 1px solid rgba(232, 213, 169, 0.35);
+    border-radius: 6px;
+    pointer-events: none;
+    text-shadow: 0 0 3px #000;
+  }
+  #interaction.visible { display: block; }
+  #interaction .titre { font-size: 17px; color: #e8d5a9; }
+  #interaction .etat { font-size: 14px; color: #ef9a9a; margin-top: 2px; }
+  #interaction.soi .etat { font-size: 15px; color: #fff; }
+  #interaction .action {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font-size: 15px;
+  }
+  #interaction .touche {
+    min-width: 14px;
+    padding: 1px 5px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: bold;
+    color: #1b1b1b;
+    background: #e8d5a9;
+    border-radius: 4px;
+    text-shadow: none;
+  }
+  #interaction .maintenir { font-size: 12px; color: #aaa; }
+  #interaction .action.inactif { color: #8c8c8c; }
+  #interaction .action.inactif .touche { visibility: hidden; }
+  #interaction .barre {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -4px;
+    height: 2px;
+    background: rgba(255, 255, 255, 0.15);
+  }
+  #interaction .barre i {
+    display: block;
+    width: 0;
+    height: 100%;
+    background: #e8d5a9;
+    animation-name: remplir;
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+  }
+  @keyframes remplir { from { width: 0; } to { width: 100%; } }
+
+  /* ── Choix de la ville ───────────────────────────────────────────── */
+  #villes {
+    display: none;
+    position: absolute;
+    left: 50%;
+    top: 40%;
+    transform: translate(-50%, -50%);
+    width: 460px;
+    padding: 16px 20px;
+    background: rgba(20, 16, 12, 0.92);
+    border: 1px solid #8a7652;
+    border-radius: 8px;
+    pointer-events: auto;
+  }
+  #villes.ouvert { display: block; }
+  #villes h2 { margin: 0 0 6px; font-size: 20px; color: #e8d5a9; font-weight: normal; }
+  #villes .explication { margin: 0 0 12px; font-size: 14px; color: #bbb; }
+  #villes-liste { display: flex; flex-direction: column; gap: 6px; }
+  #villes button {
+    font: inherit;
+    font-size: 15px;
+    padding: 7px 14px;
+    color: #fff;
+    background: #4a3f2c;
+    border: 1px solid #8a7652;
+    border-radius: 5px;
+    cursor: pointer;
+    text-align: left;
+  }
+  #villes button:hover { background: #5e5039; }
+  #villes button:disabled { opacity: 0.55; cursor: default; }
+  #villes .boutons { display: flex; justify-content: flex-end; margin-top: 12px; }
+  #villes .aide, #contrats .aide { font-size: 13px; color: #999; margin-top: 8px; }
+
+  .faction { color: #80cbc4; }
+  .contrat { color: #e8d5a9; }
+
+  /* ── Objectif (contrat en cours), en haut à droite ───────────────── */
+  #objectif {
+    display: none;
+    position: absolute;
+    right: 28px;
+    top: 24px;
+    max-width: 420px;
+    padding: 6px 12px;
+    font-size: 15px;
+    color: #e8d5a9;
+    background: rgba(0, 0, 0, 0.4);
+    border-left: 3px solid #e8d5a9;
+    border-radius: 4px;
+    text-shadow: 0 0 3px #000;
+    pointer-events: none;
+  }
+  #objectif.visible { display: block; }
+
+  /* ── Tableau des contrats ────────────────────────────────────────── */
+  #contrats {
+    display: none;
+    position: absolute;
+    left: 50%;
+    top: 40%;
+    transform: translate(-50%, -50%);
+    width: 620px;
+    max-height: 70%;
+    overflow-y: auto;
+    padding: 16px 20px;
+    background: rgba(20, 16, 12, 0.94);
+    border: 1px solid #8a7652;
+    border-radius: 8px;
+    pointer-events: auto;
+  }
+  #contrats.ouvert { display: block; }
+  #contrats h2 { margin: 0 0 10px; font-size: 20px; color: #e8d5a9; font-weight: normal; }
+  #contrats .en-cours { margin-bottom: 10px; font-size: 14px; color: #ffcc80; }
+  #contrats .carte {
+    margin-bottom: 8px;
+    padding: 10px 12px;
+    background: rgba(0, 0, 0, 0.3);
+    border-radius: 6px;
+  }
+  #contrats .entete { display: flex; justify-content: space-between; gap: 10px; }
+  #contrats .titre { font-size: 16px; color: #fff; }
+  #contrats .paie { font-size: 15px; color: #a5d6a7; white-space: nowrap; }
+  #contrats .desc { margin: 4px 0 6px; font-size: 14px; color: #bbb; }
+  #contrats .pied { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: #999; }
+  #contrats .raison { color: #ef9a9a; }
+  #contrats .vide { color: #888; font-style: italic; font-size: 14px; }
+  #contrats button {
+    font: inherit;
+    font-size: 14px;
+    padding: 5px 12px;
+    color: #fff;
+    background: #2e5a2e;
+    border: 1px solid #4f8f4f;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  #contrats button:hover { background: #3a703a; }
+  #contrats button.secondaire { background: #4a3f2c; border-color: #8a7652; }
+  #contrats button:disabled { opacity: 0.45; cursor: default; }
+  #contrats .boutons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<div id="chat">
+  <div id="messages"></div>
+  <input id="saisie" type="text" maxlength="300" autocomplete="off"
+         placeholder="Parler… (/aide pour les commandes)">
+</div>
+
+<div id="echange">
+  <h2 id="echange-titre">Échange</h2>
+  <div class="colonnes">
+    <div class="colonne">
+      <h3>Ton inventaire (indique les quantités à donner)</h3>
+      <input class="filtre" id="echange-filtre" type="text" placeholder="Chercher un objet…">
+      <div class="liste" id="echange-inventaire"></div>
+    </div>
+    <div class="colonne">
+      <h3>Ce que tu donnes</h3>
+      <div class="liste" id="echange-mon-offre"></div>
+    </div>
+    <div class="colonne">
+      <h3 id="echange-titre-son-offre">Ce que tu reçois</h3>
+      <div class="liste" id="echange-son-offre"></div>
+    </div>
+  </div>
+  <div class="statut" id="echange-statut"></div>
+  <div class="boutons">
+    <button id="echange-maj">Mettre à jour mon offre</button>
+    <button id="echange-valider" class="principal">Valider l'échange</button>
+    <button id="echange-annuler">Annuler</button>
+  </div>
+  <div class="aide">Toute modification d'une offre annule les validations. Échap rend la main au jeu, Entrée la reprend.</div>
+</div>
+
+<div id="interaction"></div>
+
+<div id="objectif"></div>
+
+<div id="contrats">
+  <h2 id="contrats-titre">Tableau des contrats</h2>
+  <div class="en-cours" id="contrats-en-cours"></div>
+  <div id="contrats-liste"></div>
+  <div class="boutons">
+    <button id="contrats-abandonner" class="secondaire">Abandonner mon contrat</button>
+    <button id="contrats-fermer" class="secondaire">Fermer</button>
+  </div>
+  <div class="aide">Échap rend la main au jeu, Entrée la reprend.</div>
+</div>
+
+<div id="villes">
+  <h2>Choisis ta ville</h2>
+  <p class="explication">Tu y commences ton aventure, et tu y réapparaîtras après une mort. Tu pourras en changer plus tard avec /ville.</p>
+  <div id="villes-liste"></div>
+  <div class="boutons"><button id="villes-fermer">Plus tard</button></div>
+  <div class="aide">Échap rend la main au jeu, Entrée la reprend.</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var sp = window.skyrimPlatform || (window.skyrimPlatform = {});
+  // Certains services de skymp parlent à « l'interface officielle » : on leur
+  // fournit une version vide pour éviter des erreurs.
+  if (!sp.widgets) sp.widgets = { set: function () {}, get: function () { return []; } };
+
+  /** Envoie une action au jeu, qui la transmet au serveur. */
+  function envoyer(action) {
+    if (sp.sendMessage) sp.sendMessage("rp", action);
+  }
+
+  var corps = document.body;
+  var messages = document.getElementById("messages");
+  var saisie = document.getElementById("saisie");
+  var focus = false;
+
+  // ── Chat ──────────────────────────────────────────────────────────────
+
+  var MAX_LIGNES = 100;
+  var DUREE_VISIBLE = 60000; // ms avant qu'un message s'efface (hors focus)
+
+  function ajouterLigne(type, texte) {
+    var ligne = document.createElement("div");
+    ligne.className = "ligne " + type;
+    ligne.textContent = texte; // jamais innerHTML : voir SÉCURITÉ en haut
+    ligne.dataset.heure = String(Date.now());
+    messages.appendChild(ligne);
+    while (messages.children.length > MAX_LIGNES) messages.removeChild(messages.firstChild);
+    messages.scrollTop = messages.scrollHeight;
+  }
+
+  setInterval(function () {
+    var maintenant = Date.now();
+    var lignes = messages.children;
+    for (var i = 0; i < lignes.length; i++) {
+      if (maintenant - Number(lignes[i].dataset.heure) > DUREE_VISIBLE) lignes[i].classList.add("efface");
+    }
+  }, 2000);
+
+  // Historique de ce qu'on a tapé (flèches haut/bas).
+  var tapes = [];
+  var position = 0;
+
+  saisie.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      var texte = saisie.value.trim();
+      saisie.value = "";
+      if (texte) {
+        envoyer({ type: "chat", texte: texte });
+        tapes.push(texte);
+        if (tapes.length > 50) tapes.shift();
+      }
+      position = tapes.length;
+      // Pendant un échange ou un choix on garde la souris ; sinon on rend la main au jeu.
+      if (!panneauOuvert()) envoyer({ type: "fermer" });
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (position > 0) { position--; saisie.value = tapes[position]; }
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (position < tapes.length) position++;
+      saisie.value = position < tapes.length ? tapes[position] : "";
+    }
+  });
+
+  window.addEventListener("skymp5-client:browserFocused", function () {
+    focus = true;
+    corps.classList.add("focus");
+    messages.scrollTop = messages.scrollHeight;
+    position = tapes.length;
+    setTimeout(function () { saisie.focus(); }, 0);
+  });
+
+  window.addEventListener("skymp5-client:browserUnfocused", function () {
+    focus = false;
+    corps.classList.remove("focus");
+    saisie.blur();
+  });
+
+  // ── Échange ───────────────────────────────────────────────────────────
+
+  var echange = document.getElementById("echange");
+  var echangeOuvert = false;
+  var etatEchange = null;
+  var brouillon = {}; // id de l'objet → quantité tapée (pas encore envoyée)
+  var filtre = document.getElementById("echange-filtre");
+
+  function viderEnfants(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  function ligneObjet(o) {
+    var div = document.createElement("div");
+    div.className = "objet";
+    var nom = document.createElement("span");
+    nom.className = "nom";
+    nom.textContent = o.nom;
+    var qte = document.createElement("span");
+    qte.className = "qte";
+    qte.textContent = "× " + o.n;
+    div.appendChild(nom);
+    div.appendChild(qte);
+    return div;
+  }
+
+  function afficherListe(el, objets) {
+    viderEnfants(el);
+    if (!objets || !objets.length) {
+      var vide = document.createElement("div");
+      vide.className = "vide";
+      vide.textContent = "Rien pour l'instant";
+      el.appendChild(vide);
+      return;
+    }
+    objets.forEach(function (o) { el.appendChild(ligneObjet(o)); });
+  }
+
+  function afficherInventaire() {
+    var el = document.getElementById("echange-inventaire");
+    viderEnfants(el);
+    var cherche = filtre.value.trim().toLowerCase();
+    var objets = (etatEchange.inventaire || []).slice().sort(function (a, b) {
+      return a.nom.localeCompare(b.nom);
+    });
+    objets.forEach(function (o) {
+      if (cherche && o.nom.toLowerCase().indexOf(cherche) === -1) return;
+      var div = ligneObjet(o);
+      var champ = document.createElement("input");
+      champ.type = "number";
+      champ.min = "0";
+      champ.max = String(o.n);
+      champ.value = String(brouillon[o.id] || 0);
+      champ.addEventListener("input", function () {
+        var v = Math.max(0, Math.min(o.n, Math.floor(Number(champ.value) || 0)));
+        if (v) brouillon[o.id] = v; else delete brouillon[o.id];
+      });
+      div.insertBefore(champ, div.firstChild);
+      el.appendChild(div);
+    });
+    if (!el.firstChild) {
+      var vide = document.createElement("div");
+      vide.className = "vide";
+      vide.textContent = cherche ? "Aucun objet ne correspond" : "Aucun objet échangeable (les objets équipés ou améliorés ne le sont pas)";
+      el.appendChild(vide);
+    }
+  }
+
+  function afficherEchange() {
+    var e = etatEchange;
+    document.getElementById("echange-titre").textContent = "Échange avec " + e.partenaire;
+    document.getElementById("echange-titre-son-offre").textContent = "Ce que tu reçois de " + e.partenaire;
+    afficherInventaire();
+    afficherListe(document.getElementById("echange-mon-offre"), e.monOffre);
+    afficherListe(document.getElementById("echange-son-offre"), e.sonOffre);
+    document.getElementById("echange-statut").textContent =
+      "Toi : " + (e.jeValide ? "✔ validé" : "en attente") +
+      "   —   " + e.partenaire + " : " + (e.ilValide ? "✔ validé" : "en attente");
+    document.getElementById("echange-valider").disabled = e.jeValide;
+  }
+
+  function recevoirEchange(m) {
+    if (!m.ouvert) {
+      if (echangeOuvert) {
+        echangeOuvert = false;
+        etatEchange = null;
+        echange.classList.remove("ouvert");
+        if (!panneauOuvert()) envoyer({ type: "fermer" });
+      }
+      return;
+    }
+    var nouveau = !echangeOuvert;
+    etatEchange = m;
+    if (nouveau) {
+      echangeOuvert = true;
+      brouillon = {};
+      (m.monOffre || []).forEach(function (o) { brouillon[o.id] = o.n; });
+      filtre.value = "";
+      echange.classList.add("ouvert");
+      envoyer({ type: "focus" });
+    }
+    afficherEchange();
+  }
+
+  filtre.addEventListener("input", function () { if (etatEchange) afficherInventaire(); });
+
+  document.getElementById("echange-maj").addEventListener("click", function () {
+    var objets = [];
+    Object.keys(brouillon).forEach(function (id) {
+      objets.push({ id: Number(id), n: brouillon[id] });
+    });
+    envoyer({ type: "echange-offre", objets: objets });
+  });
+  document.getElementById("echange-valider").addEventListener("click", function () {
+    envoyer({ type: "echange-valider" });
+  });
+  document.getElementById("echange-annuler").addEventListener("click", function () {
+    envoyer({ type: "echange-annuler" });
+  });
+
+  /** "2 × Épée en fer, 100 × Septim" */
+  function decrireObjets(objets) {
+    if (!objets || !objets.length) return "rien";
+    return objets.map(function (o) { return o.n + " × " + o.nom; }).join(", ");
+  }
+
+  // ── Choix de la ville ─────────────────────────────────────────────────
+
+  var villes = document.getElementById("villes");
+  var villesOuvert = false;
+
+  /** Un panneau qui a besoin de la souris est-il ouvert ? */
+  function panneauOuvert() {
+    return echangeOuvert || villesOuvert || contratsOuvert;
+  }
+
+  function recevoirVilles(m) {
+    if (!m.ouvert) {
+      if (villesOuvert) {
+        villesOuvert = false;
+        villes.classList.remove("ouvert");
+        if (!panneauOuvert()) envoyer({ type: "fermer" });
+      }
+      return;
+    }
+    var liste = document.getElementById("villes-liste");
+    viderEnfants(liste);
+    (m.villes || []).forEach(function (nom) {
+      var bouton = document.createElement("button");
+      var actuelle = nom === m.actuelle;
+      bouton.textContent = actuelle ? nom + " (ta ville actuelle)" : nom;
+      bouton.disabled = actuelle;
+      bouton.addEventListener("click", function () {
+        envoyer({ type: "ville-choisir", nom: nom });
+      });
+      liste.appendChild(bouton);
+    });
+    if (!villesOuvert) {
+      villesOuvert = true;
+      villes.classList.add("ouvert");
+      envoyer({ type: "focus" });
+    }
+  }
+
+  document.getElementById("villes-fermer").addEventListener("click", function () {
+    recevoirVilles({ ouvert: false });
+  });
+
+  // ── Tableau des contrats ──────────────────────────────────────────────
+
+  var contrats = document.getElementById("contrats");
+  var contratsOuvert = false;
+
+  function carteContrat(c) {
+    var carte = element("div", "carte");
+    var entete = element("div", "entete");
+    entete.appendChild(element("span", "titre", c.nom));
+    entete.appendChild(element("span", "paie", c.recompense + " septims"));
+    carte.appendChild(entete);
+    if (c.description) carte.appendChild(element("div", "desc", c.description));
+    var pied = element("div", "pied");
+    pied.appendChild(c.raison
+      ? element("span", "raison", c.raison)
+      : element("span", "", c.etapes + " étape" + (c.etapes > 1 ? "s" : "")));
+    var bouton = element("button", "", "Accepter");
+    bouton.disabled = !!c.raison;
+    bouton.addEventListener("click", function () {
+      envoyer({ type: "contrat-accepter", id: c.id });
+    });
+    pied.appendChild(bouton);
+    carte.appendChild(pied);
+    return carte;
+  }
+
+  function recevoirContrats(m) {
+    if (!m.ouvert) {
+      if (contratsOuvert) {
+        contratsOuvert = false;
+        contrats.classList.remove("ouvert");
+        if (!panneauOuvert()) envoyer({ type: "fermer" });
+      }
+      return;
+    }
+    document.getElementById("contrats-titre").textContent = "Tableau des contrats — " + m.tableau;
+    document.getElementById("contrats-en-cours").textContent =
+      m.enCours ? "Contrat en cours : " + m.enCours + " (un seul à la fois)" : "";
+    document.getElementById("contrats-abandonner").style.display = m.enCours ? "" : "none";
+    var liste = document.getElementById("contrats-liste");
+    viderEnfants(liste);
+    if (!m.contrats || !m.contrats.length) {
+      liste.appendChild(element("div", "vide", "Aucun contrat sur ce tableau pour l'instant."));
+    } else {
+      m.contrats.forEach(function (c) {
+        if (m.enCours && !c.raison) c.raison = "Termine d'abord ton contrat en cours";
+        liste.appendChild(carteContrat(c));
+      });
+    }
+    if (!contratsOuvert) {
+      contratsOuvert = true;
+      contrats.classList.add("ouvert");
+      envoyer({ type: "focus" });
+    }
+  }
+
+  document.getElementById("contrats-fermer").addEventListener("click", function () {
+    recevoirContrats({ ouvert: false });
+  });
+  document.getElementById("contrats-abandonner").addEventListener("click", function () {
+    envoyer({ type: "contrat-abandonner" });
+  });
+
+  // ── Objectif (en haut à droite) ───────────────────────────────────────
+
+  var boiteObjectif = document.getElementById("objectif");
+
+  function afficherObjectif(texte) {
+    boiteObjectif.textContent = texte || "";
+    boiteObjectif.classList.toggle("visible", !!texte);
+  }
+
+  // ── Encadré d'interaction (sous le viseur) ────────────────────────────
+  // Rempli par le jeu (voir core/interactions.ts) : d = null pour le cacher,
+  // sinon { soi, n, l, a, touches, maintenu, duree, ecoule }.
+
+  var boiteInteraction = document.getElementById("interaction");
+
+  function element(balise, classe, texte) {
+    var el = document.createElement(balise);
+    if (classe) el.className = classe;
+    if (texte !== undefined) el.textContent = texte;
+    return el;
+  }
+
+  function afficherInteraction(d) {
+    if (!d) {
+      boiteInteraction.classList.remove("visible");
+      return;
+    }
+    viderEnfants(boiteInteraction);
+    boiteInteraction.classList.toggle("soi", !!d.soi);
+    if (!d.soi && d.n) boiteInteraction.appendChild(element("div", "titre", d.n));
+    (d.l || []).forEach(function (ligne) {
+      boiteInteraction.appendChild(element("div", "etat", ligne));
+    });
+    (d.a || []).forEach(function (a, i) {
+      var ligne = element("div", "action" + (a.x ? " inactif" : ""));
+      ligne.appendChild(element("span", "touche", (d.touches && d.touches[i]) || "?"));
+      ligne.appendChild(element("span", "libelle", a.l));
+      if (a.m && !a.x) ligne.appendChild(element("span", "maintenir", "(maintenir)"));
+      if (i === d.maintenu) {
+        // Barre qui se remplit pendant le maintien. Le délai négatif la fait
+        // repartir d'où elle en était si l'encadré est redessiné en cours de route.
+        var barre = element("div", "barre");
+        var remplissage = element("i");
+        remplissage.style.animationDuration = d.duree + "ms";
+        remplissage.style.animationDelay = -(d.ecoule || 0) + "ms";
+        barre.appendChild(remplissage);
+        ligne.appendChild(barre);
+      }
+      boiteInteraction.appendChild(ligne);
+    });
+    boiteInteraction.classList.add("visible");
+  }
+
+  // ── Messages venant du serveur ────────────────────────────────────────
+
+  function traiter(m) {
+    if (m.t === "echange") {
+      recevoirEchange(m);
+      if (m.txt) ajouterLigne("systeme", m.txt);
+      return;
+    }
+    if (m.t === "villes") {
+      recevoirVilles(m);
+      return;
+    }
+    if (m.t === "contrats") {
+      recevoirContrats(m);
+      return;
+    }
+    if (m.t === "echange-fin") {
+      ajouterLigne("echange-fin", m.txt + " Tu as donné : " + decrireObjets(m.donnes) +
+        ". Tu as reçu : " + decrireObjets(m.objets) + ".");
+      return;
+    }
+    if (typeof m.txt === "string") ajouterLigne(m.t, m.txt);
+  }
+
+  window.rp = {
+    recevoir: function (liste) {
+      for (var i = 0; i < liste.length; i++) {
+        try { traiter(liste[i]); } catch (e) { console.error(e); }
+      }
+    },
+    interaction: function (d) {
+      try { afficherInteraction(d); } catch (e) { console.error(e); }
+    },
+    objectif: function (texte) {
+      try { afficherObjectif(texte); } catch (e) { console.error(e); }
+    }
+  };
+
+  envoyer({ type: "pret" });
+})();
+</script>
+</body>
+</html>
