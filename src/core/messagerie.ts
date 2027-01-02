@@ -183,7 +183,12 @@ function codeClientInterface(url: string | null, port: number, version: string):
     rp.debut = Date.now();
     var enJeu = { envoye: false, depuis: 0 };
     ctx.sp.browser.loadUrl(urlPage);
-    ctx.sp.printConsole("[RP] Chargement de l'interface : " + urlPage);
+    var DIAG = ${config.interaction.diagnostic ? "true" : "false"};
+    function noter(texte) {
+      ctx.sp.printConsole(texte);
+      if (DIAG) try { ctx.sp.writeLogs("rpdiag", new Date().toISOString().slice(11, 23) + " " + texte); } catch (x) {}
+    }
+    noter("[RP] Chargement de l'interface : " + urlPage);
 
     ctx.sp.on("browserMessage", function (e) {
       if (ctx._expired) return;
@@ -191,7 +196,7 @@ function codeClientInterface(url: string | null, port: number, version: string):
       if (!a || a[0] !== "rp") return;
       var action = a[1];
       if (!action || typeof action.type !== "string") return;
-      if (action.type === "pret") { rp.pret = true; rp.secours = false; return; }
+      if (action.type === "pret") { rp.pret = true; rp.secours = false; noter("[RP] Interface chargée"); return; }
       if (action.type === "fermer") { rp.fermer = true; return; }
       if (action.type === "focus") { rp.focus = true; return; }
       ctx.sendEvent(action);
@@ -202,7 +207,7 @@ function codeClientInterface(url: string | null, port: number, version: string):
       // Page toujours pas chargée après 20 s : on passe aux notifications.
       if (!rp.pret && !rp.secours && Date.now() - rp.debut > 20000) {
         rp.secours = true;
-        ctx.sp.printConsole("[RP] Interface injoignable (" + urlPage + "). Messages affichés en notifications.");
+        noter("[RP] Interface injoignable (" + urlPage + "). Messages affichés en notifications.");
       }
       if (rp.pret && !enJeu.envoye) {
         if (menuOuvert(ctx.sp)) enJeu.depuis = 0;

@@ -282,6 +282,24 @@ export function rafraichirTous(): void {
   for (const j of joueursEnLigne()) rafraichir(j);
 }
 
+/** config.interaction.diagnostic : écrit dans le journal ce que le serveur comprend du regard. */
+function diagnostiquer(acteur: FormId, cible: FormId): void {
+  const qui = `${nomDe(acteur)} (${acteur.toString(16)})`;
+  if (!cible) return journal("interactions", `[diag] ${qui} ne regarde plus personne`);
+  const raisons: string[] = [];
+  if (cible === acteur) raisons.push("c'est lui-même");
+  if (!estEnLigne(cible)) raisons.push("pas un joueur connecté");
+  else if (!estUnJoueur(cible)) raisons.push("pas encore de profil");
+  const distance = distanceEntre(acteur, cible);
+  if (distance > config.interaction.distanceMax) raisons.push(`trop loin (${Math.round(distance)} > ${config.interaction.distanceMax})`);
+  journal(
+    "interactions",
+    `[diag] ${qui} regarde ${cible.toString(16)} (${nomDe(cible)}), distance ${Math.round(distance)}` +
+      (raisons.length ? ` : rien à proposer, ${raisons.join(", ")}` : "") +
+      ` — encadré envoyé : ${envoyes.get(acteur) ?? "aucun"}`
+  );
+}
+
 /** Une action demandée par le client : on revérifie tout, puis on exécute. */
 function agir(acteur: FormId, cibleDemandee: FormId, id: string): void {
   const maintenant = Date.now();
@@ -291,9 +309,12 @@ function agir(acteur: FormId, cibleDemandee: FormId, id: string): void {
   const i = interactions.find((x) => x.id === id);
   if (!i) return;
   const cible = i.sur === "soi" ? acteur : cibleDemandee;
-  if (i.sur === "cible" && !cibleValide(acteur, cible)) return;
+  const diag = (pourquoi: string) =>
+    config.interaction.diagnostic && journal("interactions", `[diag] ${nomDe(acteur)} : action "${id}" sur ${cible.toString(16)} ${pourquoi}`);
+  if (i.sur === "cible" && !cibleValide(acteur, cible)) return void diag("refusée (cible pas valide)");
   const p = lire(i, acteur, cible);
-  if (!p || p.x) return;
+  if (!p || p.x) return void diag("refusée (plus proposée)");
+  diag("exécutée");
 
   try {
     i.executer(acteur, cible);
@@ -318,12 +339,13 @@ const codeClientEncadre = `
 
 /** Chez le joueur, une seule fois : viseur, touches et affichage de l'encadré. */
 function codeClientRegard(): string {
-  const { touches, maintienSecondes } = config.interaction;
+  const { touches, maintienSecondes, diagnostic } = config.interaction;
   return `
     var rp = ctx.sp.storage.rp || (ctx.sp.storage.rp = {});
     var CODES = ${JSON.stringify(touches.map((t) => t.code))};
     var NOMS = ${JSON.stringify(touches.map((t) => t.nom))};
     var MAINTIEN = ${Math.round(maintienSecondes * 1000)};
+    var DIAG = ${diagnostic ? "true" : "false"};
     var menuOuvert = ${jsMenuOuvert};
     rp.cible = null;
     // e.avant[i] : touche i enfoncée à l'image précédente.
@@ -331,9 +353,31 @@ function codeClientRegard(): string {
     // e.fait[i]  : action déjà envoyée pendant ce maintien.
     // e.anim     : l'animation en cours, lancée à la demande du serveur.
     var e = { cible: 0, prochain: 0, menu: false, avant: [], debut: [], fait: [], affiche: "", notifie: "", objectif: "", anim: "" };
+    // Diagnostic : ce qui a déjà été écrit dans la console (on n'écrit que les changements).
+    var d = { viseur: -1, encadre: -1, libre: null, interface: "", erreur: "" };
+    // Console du jeu (²) + fichier <jeu>/Data/Platform/Logs/rpdiag-logs.txt (si ce dossier existe).
+    function diag(texte) {
+      if (!DIAG) return;
+      ctx.sp.printConsole("[RP diag] " + texte);
+      try { ctx.sp.writeLogs("rpdiag", new Date().toISOString().slice(11, 23) + " " + texte); } catch (x) {}
+    }
+    function hex(n) { return "0x" + (n >>> 0).toString(16); }
+    // Le diagnostic ne doit jamais casser la détection : tout ce qu'il lit est protégé.
+    function nomRef(ref) { try { var b = ref.getBaseObject(); return (b && b.getName()) || "sans nom"; } catch (x) { return "?"; } }
+    diag("détection du regard démarrée");
 
     ctx.sp.on("update", function () {
       if (ctx._expired) return;
+      try {
+        miseAJour();
+      } catch (err) {
+        // Sans ça, une erreur ici passerait inaperçue à chaque image.
+        var m = String(err && err.stack || err);
+        if (m !== d.erreur) { d.erreur = m; ctx.sp.printConsole("[RP] Erreur dans la détection du regard : " + m); diag("ERREUR " + m); }
+      }
+    });
+
+    function miseAJour() {
       var sp = ctx.sp;
       var t = Date.now();
 
@@ -347,6 +391,13 @@ function codeClientRegard(): string {
         if (ref && ref.getFormID() >= 0xff000000 && sp.Actor.from(ref)) {
           cible = ctx.getFormIdInServerFormat(ref.getFormID()) || 0;
         }
+        var brut = ref ? ref.getFormID() : 0;
+        if (DIAG && brut !== d.viseur) {
+          d.viseur = brut;
+          diag(ref ? "viseur sur " + hex(brut) + " (" + nomRef(ref) + ")" +
+            (brut >= 0xff000000 ? (sp.Actor.from(ref) ? ", acteur, côté serveur " + hex(cible) : ", pas un acteur") : ", pas un joueur")
+            : "viseur sur rien");
+        }
         if (cible !== e.cible) {
           e.cible = cible;
           ctx.sendEvent({ cible: cible });
@@ -355,10 +406,17 @@ function codeClientRegard(): string {
 
       // 2. L'encadré du serveur, s'il parle de ce qu'on regarde (ou de soi).
       var p = rp.cible;
-      var libre = !e.menu && !sp.browser.isFocused();
+      var focus = sp.browser.isFocused();
+      var libre = !e.menu && !focus;
       var vu = libre && p && (p.soi || (p.c && p.c === e.cible)) ? p : null;
       var actions = (vu && vu.a) || [];
       var cibleAction = vu && vu.soi ? 0 : e.cible;
+      if (DIAG) {
+        if (p && p.v !== d.encadre) { d.encadre = p.v; diag("encadré reçu du serveur : " + JSON.stringify(p).slice(0, 300)); }
+        if (libre !== d.libre) { d.libre = libre; diag(libre ? "affichage possible" : "affichage bloqué (menu ouvert : " + e.menu + ", page web active : " + focus + ")"); }
+        var etatPage = rp.pret ? "page web chargée" : rp.secours ? "page web injoignable, notifications à la place" : "page web en attente";
+        if (etatPage !== d.interface) { d.interface = etatPage; diag(etatPage); }
+      }
 
       // Animation demandée par le serveur (travail, porter un panier...).
       // Pour l'arrêter : "OffsetStop" pour les animations "Offset..." (porter),
@@ -386,13 +444,14 @@ function codeClientRegard(): string {
         if (!a || a.x) {
           e.debut[i] = 0;
         } else if (!a.m) {
-          if (appuye && !e.avant[i]) ctx.sendEvent({ cible: cibleAction, action: a.id });
+          if (appuye && !e.avant[i]) { diag("touche " + NOMS[i] + " : action " + a.id + " envoyée"); ctx.sendEvent({ cible: cibleAction, action: a.id }); }
         } else if (appuye) {
           // Le maintien ne compte que si la touche a été enfoncée APRÈS l'apparition de l'action.
           if (!e.avant[i]) { e.debut[i] = t; e.fait[i] = false; }
           if (e.debut[i] && !e.fait[i]) {
             if (t - e.debut[i] >= MAINTIEN) {
               e.fait[i] = true;
+              diag("touche " + NOMS[i] + " maintenue : action " + a.id + " envoyée");
               ctx.sendEvent({ cible: cibleAction, action: a.id });
             } else {
               maintenu = i;
@@ -408,6 +467,11 @@ function codeClientRegard(): string {
       var cle = (vu ? vu.v : 0) + "|" + maintenu + "|" + (rp.pret ? 1 : 0) + "|" + (rp.secours ? 1 : 0);
       if (cle === e.affiche) return;
       e.affiche = cle;
+      if (maintenu < 0) {
+        diag(vu ? "affiche " + (vu.soi ? "l'encadré sur soi" : "l'encadré de " + (vu.n || hex(vu.c))) + " : " + actions.length + " action(s)" +
+          (rp.pret ? "" : rp.secours ? " (en notification)" : " (RIEN : page web pas prête)")
+          : "n'affiche rien" + (p && !libre ? " (affichage bloqué)" : p && p.c && p.c !== e.cible ? " (encadré pour " + hex(p.c) + ", viseur sur " + hex(e.cible) + ")" : ""));
+      }
       if (rp.pret) {
         var donnees = vu ? {
           soi: !!vu.soi, n: vu.n || "", l: vu.l || [], a: actions, touches: NOMS,
@@ -426,7 +490,7 @@ function codeClientRegard(): string {
           if (texte) sp.Debug.notification(texte);
         }
       }
-    });
+    }
   `;
 }
 
@@ -445,6 +509,7 @@ export function init(): void {
     if (cible) regards.set(acteur, cible);
     else regards.delete(acteur);
     rafraichir(acteur);
+    if (config.interaction.diagnostic) diagnostiquer(acteur, cible);
   });
 
   toutesLes(config.interaction.rafraichissementMs, rafraichirTous);

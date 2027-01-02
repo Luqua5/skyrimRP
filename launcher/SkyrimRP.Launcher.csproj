@@ -22,7 +22,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>SkyrimRP-Launcher</AssemblyName>
     <RootNamespace>SkyrimRP.Launcher</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <Portail Condition="'$(Portail)' == ''">http://213.136.76.175:7780</Portail>
     <Product>SkyrimRP Launcher</Product>
     <Company>SkyrimRP</Company>

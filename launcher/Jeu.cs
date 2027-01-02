@@ -188,9 +188,12 @@ namespace SkyrimRP.Launcher
                 probleme = await Installation.VerifierJeuAsync(jeu, m, p);
                 if (probleme != null)
                 {
+                    Journal.Ecrire($"Après DepotDownloader (code {code}) : {probleme}");
+                    // Code 0 = Steam a bien envoyé ce qu'on a demandé : réessayer redonnerait la même
+                    // chose, c'est la version indiquée par le serveur qui est fausse.
                     throw new RefusPortail(0, "steam", code != 0
                         ? $"Le téléchargement de Skyrim n'a pas abouti (code {code}). Réessaie : il reprendra où il s'était arrêté."
-                        : $"Skyrim n'est toujours pas bon après le téléchargement ({probleme}). Réessaie.");
+                        : $"Skyrim a été téléchargé, mais ce n'est pas la version attendue ({probleme}). Préviens l'admin : la version indiquée par le serveur est sans doute fausse.");
                 }
                 telecharge = true;
             }

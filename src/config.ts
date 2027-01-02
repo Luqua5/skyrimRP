@@ -78,6 +78,14 @@ export const config = {
     distanceMax: 600,
     /** Le serveur recalcule les actions possibles à ce rythme (millisecondes). */
     rafraichissementMs: 500,
+    /**
+     * Diagnostic (pour trouver une panne) : chaque étape est écrite dans la
+     * console du jeu (touche ²) en lignes « [RP diag] », et dans le journal du
+     * serveur (ce que le joueur regarde, l'encadré calculé). Remettre à false
+     * une fois le problème trouvé. Les joueurs doivent se reconnecter pour
+     * que le changement s'applique chez eux.
+     */
+    diagnostic: true,
   },
 
   admin: {

@@ -128,11 +128,7 @@ namespace SkyrimRP.Launcher
 
             Controls.AddRange(new Control[] { titre, statut, carte, dossier, boutonJouer, barre, message, version });
 
-            progression = new Progress<Avancement>(a =>
-            {
-                Afficher(a.Texte);
-                Barre(a.Fraction);
-            });
+            progression = new ProgressionFenetre(this);
 
             var session = Session.Lire();
             pseudo = session?.Pseudo;
@@ -199,6 +195,32 @@ namespace SkyrimRP.Launcher
                 const string lien = "changer";
                 dossier.Text = $"Installation dans {actions.Reglages.Jeu} — {lien}";
                 dossier.LinkArea = new LinkArea(dossier.Text.Length - lien.Length, lien.Length);
+            }
+        }
+
+        /// <summary>
+        /// Progress&lt;T&gt; affiche chaque étape en différé : une étape annoncée juste avant une
+        /// erreur s'affichait APRÈS elle et l'effaçait (« Vérification de Skyrim... » restait
+        /// affiché pour toujours). Ici : tout de suite si on est déjà dans la fenêtre, sinon
+        /// dans l'ordre d'envoi (donc toujours avant la suite de l'opération).
+        /// </summary>
+        private sealed class ProgressionFenetre : IProgress<Avancement>
+        {
+            private readonly Fenetre f;
+            public ProgressionFenetre(Fenetre f) { this.f = f; }
+
+            public void Report(Avancement a)
+            {
+                if (!f.InvokeRequired) { Appliquer(a); return; }
+                try { f.BeginInvoke((Action)(() => Appliquer(a))); }
+                catch (InvalidOperationException) { } // fenêtre déjà fermée
+            }
+
+            private void Appliquer(Avancement a)
+            {
+                if (f.IsDisposed) return;
+                f.Afficher(a.Texte);
+                f.Barre(a.Fraction);
             }
         }
 
@@ -398,11 +420,14 @@ namespace SkyrimRP.Launcher
             catch (RefusPortail e)
             {
                 if (e.Code == "session") pseudo = null;
+                Journal.Ecrire("Refus au lancement : " + e.Message);
+                Barre(-1);
                 Afficher(e.Message, true);
             }
             catch (Exception e)
             {
                 Journal.Ecrire("Erreur au lancement : " + e);
+                Barre(-1);
                 Afficher("Erreur inattendue : " + e.Message, true);
             }
             finally

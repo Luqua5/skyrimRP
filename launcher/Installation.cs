@@ -228,10 +228,12 @@ namespace SkyrimRP.Launcher
         /// </summary>
         public static void Preparer(string jeu, Manifeste m)
         {
-            // Le serveur ne charge que les 5 .esm de base : le contenu Creation Club (cc*) est rangé
-            // dans Data_disabled pour que le jeu charge exactement les mêmes fichiers que le serveur.
+            // Le serveur ne charge que les 5 .esm de base : le contenu Creation Club (cc*, et
+            // _ResourcePack que Skyrim.ccc charge aussi) est rangé dans Data_disabled pour que le
+            // jeu charge exactement les mêmes fichiers que le serveur.
             var data = Path.Combine(jeu, "Data");
-            var cc = Directory.GetFiles(data, "cc*").Where(f => new[] { ".esm", ".esl", ".bsa" }.Contains(Path.GetExtension(f).ToLowerInvariant())).ToList();
+            var cc = Directory.GetFiles(data, "cc*").Concat(Directory.GetFiles(data, "_ResourcePack.*"))
+                .Where(f => new[] { ".esm", ".esl", ".bsa" }.Contains(Path.GetExtension(f).ToLowerInvariant())).ToList();
             if (cc.Count > 0)
             {
                 var range = Path.Combine(jeu, "Data_disabled");
