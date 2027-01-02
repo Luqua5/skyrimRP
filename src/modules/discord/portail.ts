@@ -8,6 +8,9 @@
  *   POST /api/ticket      { session }  nouvelle partie, sans repasser par Discord
  *                         → { profileId, pseudo, ticket, expire, admin }
  *   POST /api/deconnexion { session }  « changer de compte » dans le launcher
+ *   GET  /api/kit         la liste signée des fichiers à installer (voir kit.ts)
+ *   GET  /api/kit/<sha256> un de ces fichiers
+ *                         (ces deux-là : en-tête « Authorization: Session <session> »)
  *
  * En cas de refus : un code HTTP (401, 403...) et { erreur, message }, où
  * `message` est une phrase en français que le launcher affiche telle quelle.
@@ -29,6 +32,7 @@ import { profilBanni } from "../blacklist";
 import { ErreurDiscord, echangerCode, membre, utilisateur } from "./api";
 import { Compte, compteDe, compteOuNouveau, fermerSession, fermerSessionsDe, lireSession, ouvrirSession } from "./comptes";
 import { Reglages, manquants, reglages } from "./reglages";
+import { envoyerObjet, lireKit } from "./kit";
 import { creerTicket } from "./tickets";
 
 type Reponse = [statut: number, corps: Record<string, unknown>];
@@ -127,11 +131,45 @@ function repondre(res: http.ServerResponse, [statut, corps]: Reponse): void {
 
 const refus = (statut: number, erreur: string, message: string): Reponse => [statut, { erreur, message }];
 
+/** Session envoyée par le launcher dans l'en-tête « Authorization: Session <secret> ». */
+function sessionDe(req: http.IncomingMessage): string | null {
+  const m = /^Session (\S+)$/.exec(req.headers.authorization ?? "");
+  return m ? m[1] : null;
+}
+
+/** Téléchargements en cours par IP (le launcher en fait quelques-uns à la fois). */
+const telechargements = new Map<string, number>();
+
+/**
+ * GET /api/kit/<sha256>. Hors de la limite de 30 requêtes par minute (installer
+ * le jeu en demande des centaines), mais seulement avec une session valide.
+ */
+async function servirObjet(req: http.IncomingMessage, res: http.ServerResponse, ip: string, sha: string): Promise<void> {
+  const r = reglages();
+  if (!r.actif) return repondre(res, refus(503, "inactif", "La connexion Discord n'est pas configurée sur ce serveur."));
+  if (!lireSession(sessionDe(req))) {
+    if (!autoriser(ip)) return repondre(res, refus(429, "trop-de-requetes", "Trop de demandes. Réessaie dans une minute."));
+    return repondre(res, refus(401, "session", "Reconnecte-toi avec Discord."));
+  }
+  const enCours = telechargements.get(ip) ?? 0;
+  if (enCours >= 8) return repondre(res, refus(429, "trop-de-requetes", "Trop de téléchargements en même temps."));
+  telechargements.set(ip, enCours + 1);
+  try {
+    if (!(await envoyerObjet(r, sha, res))) repondre(res, refus(404, "introuvable", "Fichier introuvable sur le serveur. Préviens l'admin."));
+  } finally {
+    const reste = (telechargements.get(ip) ?? 1) - 1;
+    if (reste > 0) telechargements.set(ip, reste);
+    else telechargements.delete(ip);
+  }
+}
+
 async function traiter(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const ip = ipDe(req);
   try {
-    if (!autoriser(ip)) return repondre(res, refus(429, "trop-de-requetes", "Trop de demandes. Réessaie dans une minute."));
     const chemin = new URL(req.url ?? "/", "http://portail").pathname;
+    const objet = /^\/api\/kit\/([0-9a-f]{64})$/.exec(chemin);
+    if (req.method === "GET" && objet) return await servirObjet(req, res, ip, objet[1]);
+    if (!autoriser(ip)) return repondre(res, refus(429, "trop-de-requetes", "Trop de demandes. Réessaie dans une minute."));
     const r = reglages();
 
     if (req.method === "GET" && chemin === "/api/statut") {
@@ -149,6 +187,7 @@ async function traiter(req: http.IncomingMessage, res: http.ServerResponse): Pro
     if (req.method === "GET" && chemin === "/api/config") {
       return repondre(res, [200, { clientId: r.clientId, redirectUri: r.redirectUri, urlAutorisation: r.urlAutorisation, scope: "identify" }]);
     }
+    if (req.method === "GET" && chemin === "/api/kit") return repondre(res, await kit(r, sessionDe(req)));
     if (req.method !== "POST") return repondre(res, refus(404, "introuvable", "Adresse inconnue."));
 
     const corps = await lireCorps(req);
@@ -215,6 +254,23 @@ async function connexion(r: Reglages, corps: Record<string, unknown>, ip: string
   const session = ouvrirSession(u.id);
   journal("discord", `Launcher connecté : ${u.pseudo} (Discord ${u.id}, profil ${compte.profileId})`);
   return [200, { session, ...ticketPour(r, compte, v.admin, ip) }];
+}
+
+/** La liste signée des fichiers, pour un joueur qui a le droit de jouer. */
+async function kit(r: Reglages, session: string | null): Promise<Reponse> {
+  const discordId = lireSession(session);
+  const compte = discordId ? compteDe(discordId) : undefined;
+  if (!discordId || !compte) return refus(401, "session", "Reconnecte-toi avec Discord.");
+  const v = await verifierMembre(r, discordId);
+  if ("refus" in v) return v.refus;
+  if (profilBanni(compte.profileId)) return refus(403, "banni", "Tu es banni de ce serveur.");
+  const contenu = lireKit(r);
+  if (!contenu) return refus(404, "pas-de-kit", "Les fichiers du jeu ne sont pas encore publiés sur le serveur. Préviens l'admin.");
+  try {
+    return [200, JSON.parse(contenu.toString("utf8"))];
+  } catch {
+    return refus(500, "kit-illisible", "Les fichiers publiés sur le serveur sont abîmés. Préviens l'admin.");
+  }
 }
 
 async function ticket(r: Reglages, corps: Record<string, unknown>, ip: string): Promise<Reponse> {

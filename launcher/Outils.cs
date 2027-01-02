@@ -3,21 +3,35 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
 
 namespace SkyrimRP.Launcher
 {
-    /// <summary>launcher.json, à côté du .exe (écrit par le kit).</summary>
+    /// <summary>
+    /// Réglages du launcher. Par défaut tout est dans l'exe (adresse du portail fixée à la
+    /// compilation : dotnet build -c Release -p:Portail=http://ip:port). Un launcher.json à
+    /// côté de l'exe peut les remplacer (ancien kit zip, tests).
+    /// </summary>
     internal sealed class Reglages
     {
+        public const string DossierParDefaut = @"C:\Games\SkyrimRP";
+
         /// <summary>Adresse du portail, ex. http://213.136.76.175:7780</summary>
-        public string Portail = "http://127.0.0.1:7780";
-        /// <summary>Serveur de jeu (écrit dans skymp5-client-settings.txt). Vide = on ne touche pas.</summary>
+        public string Portail = PortailCompile();
+        /// <summary>Serveur de jeu. Vide = celui annoncé par le serveur (liste signée des fichiers).</summary>
         public string ServeurIp = "";
-        public int ServeurPort = 7777;
-        /// <summary>Dossier du jeu. Vide = le dossier du launcher.</summary>
+        public int ServeurPort;
+        /// <summary>Dossier du jeu imposé par launcher.json (sinon : voir <see cref="Jeu"/>).</summary>
         public string DossierJeu = "";
+
+        private static string PortailCompile()
+        {
+            foreach (AssemblyMetadataAttribute a in typeof(Reglages).Assembly.GetCustomAttributes(typeof(AssemblyMetadataAttribute), false))
+                if (a.Key == "Portail" && !string.IsNullOrEmpty(a.Value)) return a.Value.TrimEnd('/');
+            return "http://127.0.0.1:7780";
+        }
 
         public static Reglages Charger()
         {
@@ -27,12 +41,43 @@ namespace SkyrimRP.Launcher
             var d = Json.LireObjet(File.ReadAllText(chemin, Encoding.UTF8));
             r.Portail = (Json.Texte(d, "portail") ?? r.Portail).TrimEnd('/');
             r.ServeurIp = Json.Texte(d, "serveurIp") ?? "";
-            r.ServeurPort = Json.Entier(d, "serveurPort") ?? 7777;
+            r.ServeurPort = Json.Entier(d, "serveurPort") ?? 0;
             r.DossierJeu = Json.Texte(d, "dossierJeu") ?? "";
             return r;
         }
 
-        public string Jeu => string.IsNullOrEmpty(DossierJeu) ? AppDomain.CurrentDomain.BaseDirectory : DossierJeu;
+        private static string Choix => Path.Combine(Donnees.Dossier, "installation.json");
+
+        /// <summary>
+        /// Le dossier du jeu : celui de launcher.json, sinon celui du launcher s'il est dans un
+        /// dossier de jeu, sinon celui choisi à l'installation, sinon C:\Games\SkyrimRP.
+        /// </summary>
+        public string Jeu
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(DossierJeu)) return DossierJeu;
+                var ici = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+                if (File.Exists(Path.Combine(ici, "SkyrimSE.exe")) || File.Exists(Path.Combine(ici, "skse64_loader.exe"))) return ici;
+                try
+                {
+                    if (File.Exists(Choix))
+                    {
+                        var choisi = Json.Texte(Json.LireObjet(File.ReadAllText(Choix, Encoding.UTF8)), "dossierJeu");
+                        if (!string.IsNullOrEmpty(choisi)) return choisi;
+                    }
+                }
+                catch (Exception e) { Journal.Ecrire("installation.json illisible : " + e.Message); }
+                return DossierParDefaut;
+            }
+        }
+
+        /// <summary>Le joueur a choisi où installer le jeu (retenu pour les prochains lancements).</summary>
+        public void ChoisirJeu(string dossier)
+        {
+            if (!string.IsNullOrEmpty(DossierJeu)) DossierJeu = dossier;
+            else File.WriteAllText(Choix, Json.Ecrire(new Dictionary<string, object> { ["dossierJeu"] = dossier }), new UTF8Encoding(false));
+        }
     }
 
     /// <summary>Où le launcher range ses fichiers : %APPDATA%\SkyrimRP (ou SKYRIMRP_DONNEES pour les tests).</summary>
@@ -75,7 +120,8 @@ namespace SkyrimRP.Launcher
 
     internal static class Json
     {
-        private static readonly JavaScriptSerializer Serialiseur = new JavaScriptSerializer();
+        // MaxJsonLength : la liste des fichiers du kit dépasse la limite par défaut (2 Mo de texte).
+        private static readonly JavaScriptSerializer Serialiseur = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
         public static Dictionary<string, object> LireObjet(string texte)
         {
@@ -96,6 +142,19 @@ namespace SkyrimRP.Launcher
         }
 
         public static bool Vrai(IDictionary<string, object> d, string cle) => d != null && d.TryGetValue(cle, out var v) && v is bool b && b;
+
+        public static long? Long(IDictionary<string, object> d, string cle)
+        {
+            if (d == null || !d.TryGetValue(cle, out var v) || v == null) return null;
+            try { return Convert.ToInt64(v, System.Globalization.CultureInfo.InvariantCulture); }
+            catch { return null; }
+        }
+
+        public static Dictionary<string, object> Objet(IDictionary<string, object> d, string cle) =>
+            d != null && d.TryGetValue(cle, out var v) ? v as Dictionary<string, object> : null;
+
+        public static IList Liste(IDictionary<string, object> d, string cle) =>
+            d != null && d.TryGetValue(cle, out var v) ? v as IList : null;
 
         /// <summary>JSON indenté (pour que skymp5-client-settings.txt reste lisible à la main).</summary>
         public static string Indenter(object valeur)

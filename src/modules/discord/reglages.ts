@@ -52,6 +52,11 @@ export interface Reglages {
   delaiTicketSecondes: number;
   /** Premier profileId donné aux nouveaux comptes. */
   premierProfil: number;
+  /**
+   * Dossier des fichiers que le launcher télécharge (publiés par generer_kit.ps1 -Publier).
+   * Relatif au dossier du serveur. Surtout pas dans data/ (public sur le port 3000).
+   */
+  dossierKit: string;
   /** Adresses de Discord (à ne changer que pour les tests). */
   apiDiscord: string;
   urlAutorisation: string;
@@ -80,6 +85,7 @@ export const PAR_DEFAUT: Reglages = {
   sessionJours: 30,
   delaiTicketSecondes: 30,
   premierProfil: 1000,
+  dossierKit: "kit",
   apiDiscord: "https://discord.com/api/v10",
   urlAutorisation: "https://discord.com/oauth2/authorize",
 };

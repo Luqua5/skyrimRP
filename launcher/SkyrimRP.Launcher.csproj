@@ -7,6 +7,12 @@
 
     Compiler : dotnet build -c Release
     Le .exe sort dans bin/Release/net48/SkyrimRP-Launcher.exe
+
+    L'adresse du portail est écrite dans l'exe (les joueurs n'ont que lui) :
+      dotnet build -c Release -p:Portail=http://autre-ip:7780
+    cle-publique.xml : la clé qui vérifie la liste des fichiers publiée par
+    l'admin (outils\generer_kit.ps1 -Publier la crée avec la clé privée).
+    Changer de version (<Version>) à chaque nouvelle publication du launcher.
   -->
 
   <PropertyGroup>
@@ -16,7 +22,8 @@
     <Nullable>disable</Nullable>
     <AssemblyName>SkyrimRP-Launcher</AssemblyName>
     <RootNamespace>SkyrimRP.Launcher</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
+    <Portail Condition="'$(Portail)' == ''">http://213.136.76.175:7780</Portail>
     <Product>SkyrimRP Launcher</Product>
     <Company>SkyrimRP</Company>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -25,11 +32,18 @@
 
   <ItemGroup>
     <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Security" />
     <Reference Include="System.Web" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="Portail" Value="$(Portail)" />
+    <EmbeddedResource Include="cle-publique.xml" LogicalName="cle-publique.xml" />
   </ItemGroup>
 
 </Project>

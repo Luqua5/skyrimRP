@@ -122,8 +122,13 @@ export function lireSession(session: unknown): string | null {
     ecrireJson(F_SESSIONS, f);
     return null;
   }
-  s.expire = Date.now() + reglages().sessionJours * 86_400_000;
-  ecrireJson(F_SESSIONS, f);
+  // Prolongée au plus une fois par heure : le launcher fait des centaines de
+  // requêtes en téléchargeant le jeu, inutile de réécrire le fichier à chaque fois.
+  const expire = Date.now() + reglages().sessionJours * 86_400_000;
+  if (expire - s.expire > 3_600_000) {
+    s.expire = expire;
+    ecrireJson(F_SESSIONS, f);
+  }
   return s.discordId;
 }
 
